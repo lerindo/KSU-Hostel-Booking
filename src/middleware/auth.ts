@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { ensureDatabaseSeeded } from '../db/seed.ts';
 import { resolveBearerToken, type HydratedAuthUser } from '../services/authService.ts';
 import type { UserRole } from '../domain/models.ts';
 
@@ -24,11 +25,12 @@ export const requireAuth = async (
   }
 
   try {
+    await ensureDatabaseSeeded();
     const hydrated = await resolveBearerToken(token);
     if (!hydrated) {
       res.status(401).json({
         error:
-          'Session invalid or account not yet provisioned in the university directory. Please sign in with an activated university account.',
+          'Session invalid or expired. Please sign in again.',
       });
       return;
     }

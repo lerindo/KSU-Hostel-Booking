@@ -152,7 +152,14 @@ export async function resolveBearerToken(token: string): Promise<HydratedAuthUse
   }
 
   // 2. Check Firebase ID token (for Google University SSO)
-  const decoded = await adminAuth.verifyIdToken(token);
+  let decoded;
+  try {
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (err) {
+    console.warn('Firebase ID token verification failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
+
   const email = (decoded.email ?? '').toLowerCase().trim();
   if (!email) return null;
 
@@ -173,6 +180,7 @@ export async function resolveBearerToken(token: string): Promise<HydratedAuthUse
   }
 
   // If user does not exist yet, auto-provision as student
+  const uniqueSuffix = `${Date.now().toString().slice(-6)}${Math.floor(100 + Math.random() * 900)}`;
   const [created] = await db
     .insert(users)
     .values({
@@ -180,7 +188,7 @@ export async function resolveBearerToken(token: string): Promise<HydratedAuthUse
       email,
       fullName: decoded.name || email.split('@')[0],
       role: 'student',
-      staffOrRegNumber: `KSU/REG/${Date.now().toString().slice(-6)}`,
+      staffOrRegNumber: `KSU/REG/${uniqueSuffix}`,
     })
     .returning();
 

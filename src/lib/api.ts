@@ -1,9 +1,30 @@
 import { auth, signOutFirebase } from './firebase.ts';
 
-let inMemoryPortalToken: string | null = null;
+const PORTAL_TOKEN_STORAGE_KEY = 'ksu_portal_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.sessionStorage.getItem(PORTAL_TOKEN_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryPortalToken: string | null = readStoredToken();
 
 export function setPortalToken(token: string | null) {
   inMemoryPortalToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        window.sessionStorage.setItem(PORTAL_TOKEN_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(PORTAL_TOKEN_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
 }
 
 export function getPortalToken(): string | null {
@@ -11,11 +32,22 @@ export function getPortalToken(): string | null {
 }
 
 export async function clearAllAuthSessions() {
-  inMemoryPortalToken = null;
-  if (auth.currentUser) {
-    await signOutFirebase();
+  setPortalToken(null);
+  try {
+    if (auth.currentUser) {
+      await signOutFirebase();
+    }
+  } catch {
+    // Ignore Firebase sign-out errors
   }
 }
+
+const PUBLIC_AUTH_PATHS = new Set([
+  '/api/bootstrap-status',
+  '/api/auth/login',
+  '/api/auth/activate-account',
+  '/api/auth/claim-officer',
+]);
 
 export async function apiFetch<T = unknown>(
   path: string,
@@ -23,13 +55,19 @@ export async function apiFetch<T = unknown>(
 ): Promise<T> {
   const headers = new Headers(options.headers);
 
-  if (inMemoryPortalToken) {
-    headers.set('Authorization', `Bearer ${inMemoryPortalToken}`);
-  } else {
-    await auth.authStateReady();
-    if (auth.currentUser) {
-      const idToken = await auth.currentUser.getIdToken();
-      headers.set('Authorization', `Bearer ${idToken}`);
+  if (!PUBLIC_AUTH_PATHS.has(path)) {
+    if (inMemoryPortalToken) {
+      headers.set('Authorization', `Bearer ${inMemoryPortalToken}`);
+    } else {
+      try {
+        await auth.authStateReady();
+        if (auth.currentUser) {
+          const idToken = await auth.currentUser.getIdToken();
+          headers.set('Authorization', `Bearer ${idToken}`);
+        }
+      } catch {
+        // Ignore Firebase token lookup failures so callers receive clean API status
+      }
     }
   }
 

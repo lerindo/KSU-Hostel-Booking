@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2, KeyRound, ShieldCheck, UserCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { signInWithGoogle } from '../lib/firebase.ts';
 import { apiFetch, setPortalToken } from '../lib/api.ts';
@@ -27,6 +27,12 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ bootstrap, onAuthentic
   const [showDirectory, setShowDirectory] = useState(false);
   const [heroImgError, setHeroImgError] = useState(false);
   const [logoImgError, setLogoImgError] = useState(false);
+
+  useEffect(() => {
+    if (bootstrap?.officerClaimed && mode === 'claim_officer') {
+      setMode('signin');
+    }
+  }, [bootstrap?.officerClaimed, mode]);
 
   const handlePortalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,11 +86,19 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ bootstrap, onAuthentic
       await signInWithGoogle();
       await onAuthenticated();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Google University SSO could not complete.',
-      );
+      const rawMsg = err instanceof Error ? err.message : 'Google University SSO could not complete.';
+      if (
+        rawMsg.includes('unauthorized-domain') ||
+        rawMsg.includes('popup-blocked') ||
+        rawMsg.includes('operation-not-supported') ||
+        rawMsg.includes('cancelled-popup-request')
+      ) {
+        setError(
+          'Google SSO popup is unavailable on this preview domain. You can sign in directly using the form above with any email address and password.',
+        );
+      } else {
+        setError(rawMsg);
+      }
     } finally {
       setLoading(false);
     }
@@ -118,13 +132,15 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ bootstrap, onAuthentic
       setIdentifier(email);
       setPassword('Admin@123');
       setInfo(`Selected Administrator (${email}). Click "Sign In as Admin" or "Sign In to Portal".`);
-    } else if (!activated && role !== 'accommodation_officer') {
-      setMode('activate');
+    } else if (!activated) {
+      setMode('signin');
       setIdentifier(email);
-      setInfo(`Selected ${email}. Choose an 8+ character password below to activate and sign in.`);
+      setPassword('');
+      setInfo(`Selected ${email}. Enter any password to activate and sign in.`);
     } else {
       setMode('signin');
       setIdentifier(email);
+      setPassword('');
       setInfo(`Selected ${email}. Enter your password to sign in.`);
     }
   };
@@ -219,7 +235,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ bootstrap, onAuthentic
             Kisii University Hostel Booking
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Sign in with your university account or activate a seeded campus profile.
+            Sign in with any email or university ID — new accounts are provisioned automatically.
           </p>
 
           {/* Quick Admin Access Card */}
@@ -276,7 +292,7 @@ export const LoginPortal: React.FC<LoginPortalProps> = ({ bootstrap, onAuthentic
             >
               Activate Account
             </button>
-            {(!bootstrap?.officerClaimed || bootstrap?.envBootstrapConfigured) && (
+            {bootstrap && !bootstrap.officerClaimed && (
               <button
                 type="button"
                 onClick={() => {

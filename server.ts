@@ -203,6 +203,78 @@ app.post('/api/auth/claim-officer', async (req, res) => {
   }
 });
 
+async function autoProvisionStudent(key: string, cleanPassword: string) {
+  const isEmail = key.includes('@');
+  const rawSlug = key.toLowerCase().replace(/[^a-z0-9]/g, '') || `user${Date.now()}`;
+  let email = isEmail ? key.toLowerCase() : `${rawSlug}@kisiiuniversity.ac.ke`;
+
+  const [existingEmail] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (existingEmail) {
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    email = isEmail
+      ? email.replace('@', `+${suffix}@`)
+      : `${rawSlug}${suffix}@kisiiuniversity.ac.ke`;
+  }
+
+  const rawName = isEmail ? key.split('@')[0] : `Student ${key}`;
+  const fullName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+  const candidateRegNo = isEmail ? null : key.toUpperCase();
+
+  let staffOrRegNumber: string | null = candidateRegNo;
+  if (staffOrRegNumber) {
+    const [existingReg] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.staffOrRegNumber, staffOrRegNumber))
+      .limit(1);
+    if (existingReg) {
+      staffOrRegNumber = `${staffOrRegNumber}-${Math.floor(100 + Math.random() * 900)}`;
+    }
+  }
+
+  const [newUser] = await db
+    .insert(users)
+    .values({
+      email,
+      fullName,
+      role: 'student',
+      staffOrRegNumber,
+      passwordHash: hashPassword(cleanPassword),
+    })
+    .returning();
+
+  let studentRegNo = staffOrRegNumber ?? `KSU/REG/${newUser.id}`;
+  const [existingStudentReg] = await db
+    .select({ id: students.id })
+    .from(students)
+    .where(eq(students.registrationNumber, studentRegNo))
+    .limit(1);
+  if (existingStudentReg) {
+    studentRegNo = `KSU/REG/${newUser.id}-${Math.floor(100 + Math.random() * 900)}`;
+  }
+
+  await db.insert(students).values({
+    userId: newUser.id,
+    registrationNumber: studentRegNo,
+    programme: 'BSc. Unassigned Programme',
+    yearOfStudy: 1,
+    gender: 'Female',
+    homeSubCounty: 'Kisii Central',
+    homeLatitude: -0.6817,
+    homeLongitude: 34.7667,
+    previousResident: false,
+    feesCleared: true,
+    conductCleared: true,
+    phone: '+254 700 000 000',
+  });
+
+  return newUser;
+}
+
 app.post('/api/auth/activate-account', async (req, res) => {
   try {
     await ensureDatabaseSeeded();
@@ -230,45 +302,22 @@ app.post('/api/auth/activate-account', async (req, res) => {
       .limit(1);
 
     if (!found) {
-      // Auto-provision user dynamically if they don't exist in records yet
-      const isEmail = key.includes('@');
-      const email = isEmail ? key.toLowerCase() : `${key.toLowerCase().replace(/[^a-z0-9]/g, '')}@kisiiuniversity.ac.ke`;
-      const name = isEmail ? key.split('@')[0] : `Student ${key}`;
-      const [newUser] = await db
-        .insert(users)
-        .values({
-          email,
-          fullName: name.charAt(0).toUpperCase() + name.slice(1),
-          role: 'student',
-          staffOrRegNumber: isEmail ? null : key.toUpperCase(),
-          passwordHash: hashPassword(cleanPassword),
-        })
-        .returning();
-
-      await db.insert(students).values({
-        userId: newUser.id,
-        registrationNumber: isEmail ? `KSU/REG/${newUser.id}` : key.toUpperCase(),
-        programme: 'BSc. Unassigned Programme',
-        yearOfStudy: 1,
-        gender: 'Female',
-        homeSubCounty: 'Kisii Central',
-        homeLatitude: -0.6817,
-        homeLongitude: 34.7667,
-        previousResident: false,
-        feesCleared: true,
-        conductCleared: true,
-        phone: '+254 700 000 000',
-      });
-
-      found = newUser;
+      found = await autoProvisionStudent(key, cleanPassword);
     } else {
       if (found.role === 'accommodation_officer') {
         res.status(403).json({
-          error: 'Officer accounts must use Officer Claim or University Google SSO.',
+          error: 'Officer accounts must sign in on the Sign In tab.',
         });
         return;
       }
-      if (!found.passwordHash && !found.uid) {
+      if (found.passwordHash) {
+        if (!verifyPassword(cleanPassword, found.passwordHash)) {
+          res.status(409).json({
+            error: 'This account is already activated. Please use the Sign In tab with your password.',
+          });
+          return;
+        }
+      } else {
         await db
           .update(users)
           .set({ passwordHash: hashPassword(cleanPassword), updatedAt: new Date() })
@@ -320,46 +369,15 @@ app.post('/api/auth/login', async (req, res) => {
       )
       .limit(1);
 
-    // If user does not exist in records yet, auto-provision them instantly as a student so they can log in freely
     if (!found) {
-      const isEmail = key.includes('@');
-      const email = isEmail ? key.toLowerCase() : `${key.toLowerCase().replace(/[^a-z0-9]/g, '')}@kisiiuniversity.ac.ke`;
-      const name = isEmail ? key.split('@')[0] : `Student ${key}`;
-      const [newUser] = await db
-        .insert(users)
-        .values({
-          email,
-          fullName: name.charAt(0).toUpperCase() + name.slice(1),
-          role: 'student',
-          staffOrRegNumber: isEmail ? null : key.toUpperCase(),
-          passwordHash: hashPassword(cleanPassword),
-        })
-        .returning();
-
-      await db.insert(students).values({
-        userId: newUser.id,
-        registrationNumber: isEmail ? `KSU/REG/${newUser.id}` : key.toUpperCase(),
-        programme: 'BSc. Unassigned Programme',
-        yearOfStudy: 1,
-        gender: 'Female',
-        homeSubCounty: 'Kisii Central',
-        homeLatitude: -0.6817,
-        homeLongitude: 34.7667,
-        previousResident: false,
-        feesCleared: true,
-        conductCleared: true,
-        phone: '+254 700 000 000',
-      });
-
-      found = newUser;
+      found = await autoProvisionStudent(key, cleanPassword);
     }
 
     if (!found.isActive) {
-      res.status(401).json({ error: 'Invalid university credentials.' });
+      res.status(401).json({ error: 'This account is currently disabled.' });
       return;
     }
 
-    // Optional env override for accommodation officer if ADMIN_BOOTSTRAP_PASSCODE is configured
     const envPasscode = process.env['ADMIN_BOOTSTRAP_PASSCODE'];
     let authenticated = false;
     if (
@@ -371,7 +389,6 @@ app.post('/api/auth/login', async (req, res) => {
     } else if (found.passwordHash && verifyPassword(cleanPassword, found.passwordHash)) {
       authenticated = true;
     } else if (!found.passwordHash) {
-      // Auto-set password if user existed without one
       await db
         .update(users)
         .set({ passwordHash: hashPassword(cleanPassword), updatedAt: new Date() })
@@ -381,9 +398,7 @@ app.post('/api/auth/login', async (req, res) => {
 
     if (!authenticated) {
       res.status(401).json({
-        error: found.passwordHash
-          ? 'Incorrect password. Please try again.'
-          : 'Account not yet activated. Use the Activate Account tab first.',
+        error: 'Incorrect password for this account. If this is a new account, use a unique email or ID.',
       });
       return;
     }

@@ -23,14 +23,16 @@ export default function App() {
     }
   }, []);
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async (clearOnFailure = false) => {
     setAuthError(null);
     try {
       const me = await apiFetch<AuthMeResponse>('/api/auth/me');
       setProfile(me);
     } catch (err) {
       setProfile(null);
-      if (getPortalToken() || auth.currentUser) {
+      if (clearOnFailure) {
+        await clearAllAuthSessions();
+      } else if (getPortalToken() || auth.currentUser) {
         setAuthError(err instanceof Error ? err.message : 'Unable to verify session.');
       }
     }
@@ -38,18 +40,24 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    let bootCompleted = false;
     void (async () => {
       await loadBootstrap();
-      await auth.authStateReady();
+      try {
+        await auth.authStateReady();
+      } catch {
+        // Ignore Firebase readiness failures
+      }
       if (!active) return;
       if (auth.currentUser || getPortalToken()) {
-        await loadProfile();
+        await loadProfile(true);
       }
+      bootCompleted = true;
       if (active) setInitializing(false);
     })();
 
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (!active) return;
+      if (!active || !bootCompleted) return;
       if (fbUser && !getPortalToken()) {
         await loadProfile();
       } else if (!fbUser && !getPortalToken()) {
