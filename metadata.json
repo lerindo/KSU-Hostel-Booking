@@ -1,0 +1,6 @@
+{
+  "name": "Kisii University Hostel Booking System",
+  "description": "Campus accommodation application, automated fair room allocation, confirmation, transfers, inspections, and occupancy reporting system for Kisii University.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
